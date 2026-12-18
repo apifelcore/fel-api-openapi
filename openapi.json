@@ -1,0 +1,3542 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "API FEL Core",
+    "description": "Documentacion de autenticacion y operaciones FEL. Agencia Virtual e integrador responden 429 con Retry-After al superar el limite por usuario y NIT. Toda ruta /api responde 400 si password, password_fel o token_fel llegan en el query string; envielos solo en el body.\n\nModo sandbox: envía sandbox: true en POST /api/login para obtener un Bearer de prueba, válido por 24 horas. Usa las mismas credenciales FEL y el mismo acceso a clientes que en producción. Las respuestas a tokens sandbox en las rutas autenticadas llevan X-FEL-Sandbox: true y las respuestas JSON de /api/fel/* y /api/agencia-virtual/* incluyen sandbox: true.\n\nEl registro web entrega un token sandbox válido por un año y el NIT de un cliente ficticio delegado; no requiere token_fel. Usar ese cliente con un Bearer de producción devuelve 403 con «Este cliente es solo de pruebas (sandbox).».\n\nEl sandbox admite emitir-*, anular-documento, consultar-documentos, descargar-pdf, descargar-xml y json para DTE ficticios. Sus autorizaciones comienzan con 00000000-, por ejemplo 00000000-1A2B-4C4D-8E9F-001122334455. Los nuevos DTE sandbox usan la serie SB000000. Los documentos carecen de validez fiscal. La firma, la anulación, la consulta y las descargas de DTE se ejecutan localmente y se aíslan por cliente. El sandbox no consume plan. RECIBIDOS incluye DTE simulados para el cliente y DTE sandbox dirigidos a su NIT por otro cliente del mismo integrador. Los clientes sin integrador solo ven sus recibidos simulados. Las búsquedas sin coincidencias devuelven 200 con data: [] y un mensaje que identifica el alcance del sandbox. La descarga o anulación de un UUID inexistente o ajeno devuelve 404 con un mensaje del mismo alcance.\n\nLa validación del NIT o DPI/CUI del receptor usa la caché de producción y consulta SAT si hace falta, tanto al emitir como en nombre-receptor y nombre-receptor-cui. El sandbox genera un nombre ficticio determinista por identificación, independiente del nombre registrado del contribuyente. Cuando hace falta abrir una sesión SAT para validar el receptor, se requieren credenciales SAT válidas del cliente, incluido el acceso delegado cuando aplique. Un receptor inexistente devuelve 422 con «NIT erróneo» o «CUI erróneo». CF devuelve CONSUMIDOR FINAL sin contactar SAT.\n\nverificar-login-sat y probar-secuencia-inicial devuelven respuestas simuladas. consultar-rtu-propio responde 501. Fuera de FEL, el token permite /api/me, /api/logout y /api/logout-all.",
+    "version": "1.0.0",
+    "contact": {
+      "name": "API FelCore",
+      "url": "https://apifelcore.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://apifelcore.com/api",
+      "description": "Producción y sandbox (el modo lo define el token)"
+    }
+  ],
+  "paths": {
+    "/fel/emitir-factura-combustible": {
+      "post": {
+        "tags": [
+          "Combustibles"
+        ],
+        "summary": "Emitir factura de combustible (FACT)",
+        "description": "Requiere al menos un ítem con codigo_combustible; admite ítems mixtos sin código. No admite periodos, abono ni fecha_fin. Solo régimen general; pequeño contribuyente y entidad no lucrativa reciben 422.",
+        "operationId": "emitirFacturaCombustible",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitirDocumentoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documento emitido"
+          },
+          "400": {
+            "description": "Token, establecimiento o CF desde Q2,500 inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Código, vigencia, régimen o datos inválidos; requiere afiliación IVA GEN"
+          },
+          "502": {
+            "description": "Respuesta SAT incompleta o rechazada"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-factura-cambiaria-combustible": {
+      "post": {
+        "tags": [
+          "Combustibles"
+        ],
+        "summary": "Emitir factura cambiaria de combustible (FCAM)",
+        "description": "Mismas reglas de combustible que FACT. Requiere periodos de 1 a 12 y fecha_fin posterior a hoy; abono opcional. Al menos un ítem con codigo_combustible; solo afiliación IVA GEN.",
+        "operationId": "emitirFacturaCambiariaCombustible",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDocumentoRequest"
+                  },
+                  {
+                    "required": [
+                      "periodos",
+                      "fecha_fin"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documento emitido"
+          },
+          "400": {
+            "description": "Token, establecimiento o CF desde Q2,500 inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Código, vigencia, régimen o datos inválidos; requiere afiliación IVA GEN"
+          },
+          "502": {
+            "description": "Respuesta SAT incompleta o rechazada"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "Estado"
+        ],
+        "summary": "Verificar disponibilidad de la API",
+        "description": "Verifica la capa HTTP de FelCore. No consulta SAT ni ejecuta operaciones fiscales.",
+        "operationId": "apiStatus",
+        "responses": {
+          "200": {
+            "description": "API disponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "status": {
+                      "type": "string",
+                      "example": "available"
+                    },
+                    "http_status": {
+                      "type": "integer",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "La API FEL Core está disponible."
+                    },
+                    "service": {
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "example": "API FEL CORE"
+                        },
+                        "version": {
+                          "type": "string",
+                          "example": "v1"
+                        },
+                        "base_url": {
+                          "type": "string",
+                          "format": "uri",
+                          "example": "https://apifelcore.com/api"
+                        },
+                        "documentation_url": {
+                          "type": "string",
+                          "format": "uri",
+                          "example": "https://apifelcore.com/documentacion/api-agencia-virtual"
+                        },
+                        "authentication": {
+                          "type": "string",
+                          "example": "Bearer token"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "response_time": {
+                      "properties": {
+                        "server_processing_ms": {
+                          "type": "number",
+                          "format": "float",
+                          "example": 12.34
+                        },
+                        "unit": {
+                          "type": "string",
+                          "example": "ms"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "example": "2026-09-04T10:15:30-06:00"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Demasiadas solicitudes"
+          }
+        }
+      }
+    },
+    "/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Crear token de autenticacion",
+        "operationId": "loginApi",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Autenticado correctamente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "example": "Autenticado correctamente"
+                    },
+                    "token": {
+                      "type": "string",
+                      "example": "1|TOKEN_GENERADO"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "example": "Bearer"
+                    },
+                    "user": {
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cuenta con 2FA activo: use un token de acceso personal"
+          },
+          "422": {
+            "description": "Credenciales invalidas"
+          }
+        }
+      }
+    },
+    "/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revocar token actual",
+        "description": "Revoca el token enviado en Authorization: Bearer. No requiere usuario ni password en body.",
+        "operationId": "logoutApi",
+        "responses": {
+          "200": {
+            "description": "Sesion cerrada correctamente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "example": "Sesion cerrada correctamente"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-factura": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir factura",
+        "description": "Emite FACT para régimen general o FPEQ para pequeño contribuyente. No admite periodos, abono ni fecha_fin. cobros_cuenta_ajena solo aplica a FACT.",
+        "operationId": "emitirFactura",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitirDocumentoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Factura emitida"
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación inválida o NIT erróneo / CUI erróneo."
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-factura-cambiaria": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir factura cambiaria",
+        "description": "Emite FCAM para régimen general o FCAP para pequeño contribuyente. Requiere periodos y fecha_fin. cobros_cuenta_ajena solo aplica a FCAM.",
+        "operationId": "emitirFacturaCambiaria",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDocumentoRequest"
+                  },
+                  {
+                    "required": [
+                      "periodos",
+                      "fecha_fin"
+                    ],
+                    "properties": {
+                      "periodos": {
+                        "type": "integer",
+                        "example": 1,
+                        "maximum": 12,
+                        "minimum": 1
+                      },
+                      "fecha_fin": {
+                        "type": "string",
+                        "format": "date",
+                        "example": "2099-12-31"
+                      }
+                    },
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Factura cambiaria emitida"
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación o condiciones de pago inválidas"
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/agencia-virtual/emitir-documento": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir documento FEL",
+        "description": "Endpoint legado. Infiere factura normal o cambiaria mediante periodos; dejará de estar disponible el 31/01/2027. Usar /fel/emitir-factura o /fel/emitir-factura-cambiaria.",
+        "operationId": "emitirDocumento",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitirDocumentoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documento emitido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Documento emitido correctamente"
+                    },
+                    "data": {
+                      "properties": {
+                        "fase_id": {
+                          "type": "integer",
+                          "example": 1
+                        },
+                        "numero_autorizacion": {
+                          "type": "string",
+                          "example": "UUID-DEL-DOCUMENTO"
+                        },
+                        "serie": {
+                          "type": "string",
+                          "example": "ABC123"
+                        },
+                        "numero": {
+                          "type": "string",
+                          "example": "123456789"
+                        },
+                        "fecha_emision": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-07-28T10:30:00-06:00"
+                        },
+                        "fecha_certificacion": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-07-28T10:30:05-06:00"
+                        },
+                        "numero_acceso": {
+                          "type": "string",
+                          "example": "123456789"
+                        },
+                        "nit_receptor": {
+                          "description": "Identificación final del receptor emitido.",
+                          "type": "string",
+                          "example": "CF"
+                        },
+                        "nombre_receptor": {
+                          "description": "Nombre oficial del receptor emitido.",
+                          "type": "string",
+                          "example": "CONSUMIDOR FINAL"
+                        },
+                        "xml": {
+                          "type": "string",
+                          "example": "XML_DEL_DOCUMENTO"
+                        },
+                        "pdf": {
+                          "description": "Null cuando descargar_pdf es false.",
+                          "type": "string",
+                          "format": "byte",
+                          "example": "PDF_EN_BASE64",
+                          "nullable": true
+                        },
+                        "estado": {
+                          "type": "string",
+                          "example": "EMITIDO"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "error": {
+                      "example": null
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos invalidos. Un documento con CF y total de Q2,500.00 o superior se rechaza antes de SAT y consume una solicitud del plan.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": false
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "No se permite facturar con CF cuando el monto es Q2,500.00 o superior; debe proporcionar un NIT o DPI/CUI válido."
+                    },
+                    "data": {
+                      "example": null
+                    },
+                    "error": {
+                      "example": null
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "NIT erróneo (o CUI erróneo si se envía CUI)."
+          },
+          "502": {
+            "description": "No se pudo verificar el receptor en SAT; no se firma."
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar el DTE antes de reintentar la emision",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "deprecated": true,
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-nota-abono": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir Nota de Abono (NABN)",
+        "description": "Disponible para PEQ y GEN. Requiere tipo_nota: rebaja_inventario o vendedor_intermediario. No incluye impuestos.",
+        "operationId": "emitirNotaAbono",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+                  },
+                  {
+                    "required": [
+                      "tipo_nota"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nota de Abono emitida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación o régimen inválido"
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-nota-credito": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir Nota de Crédito (NCRE)",
+        "description": "Solo régimen GEN; no disponible para Pequeño Contribuyente (PEQ responde 422). No admite CF y requiere la referencia de una FACT o FCAM FEL vigente.",
+        "operationId": "emitirNotaCredito",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+                  },
+                  {
+                    "required": [
+                      "referencia"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nota de Crédito emitida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación, referencia o régimen inválido; un cliente PEQ recibe \"El régimen del cliente no permite este tipo de DTE\""
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-nota-debito": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir Nota de Débito (NDEB)",
+        "description": "Solo régimen GEN; no disponible para Pequeño Contribuyente (PEQ responde 422). No admite CF y requiere la referencia de una FACT o FCAM FEL vigente.",
+        "operationId": "emitirNotaDebito",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+                  },
+                  {
+                    "required": [
+                      "referencia"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nota de Débito emitida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación, referencia o régimen inválido; un cliente PEQ recibe \"El régimen del cliente no permite este tipo de DTE\""
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-nota-envio": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir Nota de Envío (NEV)",
+        "description": "Disponible para PEQ y GEN. No admite CF, solo bienes y requiere el complemento de traslado.",
+        "operationId": "emitirNotaEnvio",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+                  },
+                  {
+                    "required": [
+                      "traslado"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nota de Envío emitida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación, traslado o régimen inválido"
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-recibo-anticipo": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Emitir Recibo de Anticipo (RANT)",
+        "description": "Solo régimen GEN; no disponible para Pequeño Contribuyente (PEQ responde 422). No admite CF, solo servicios y no sustituye la factura final. SAT valida actividad económica y personería.",
+        "operationId": "emitirReciboAnticipo",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recibo de Anticipo emitido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación, actividad, personería o régimen inválido; un cliente PEQ recibe \"El régimen del cliente no permite este tipo de DTE\""
+          },
+          "502": {
+            "description": "SAT no disponible al verificar receptor (sin firmar), rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/anular-documento": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Anular documento FEL",
+        "operationId": "anularDocumento",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnularDocumentoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documento anulado o estado no vigente obtenido; ambas respuestas consumen una solicitud",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Documento anulado correctamente"
+                    },
+                    "data": {
+                      "properties": {
+                        "fase_id": {
+                          "type": "integer",
+                          "example": 1
+                        },
+                        "fecha_hora_respuesta": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-09-10T10:35:00-06:00"
+                        },
+                        "estado": {
+                          "type": "string",
+                          "example": "ANULADO"
+                        },
+                        "mensaje": {
+                          "type": "string",
+                          "example": "Documento anulado exitosamente"
+                        },
+                        "xml": {
+                          "description": "XML firmado de anulacion devuelto dentro de esta peticion.",
+                          "type": "string",
+                          "example": "XML_ANULACION_FIRMADO"
+                        },
+                        "pdf": {
+                          "description": "Null cuando descargar_pdf es false.",
+                          "type": "string",
+                          "format": "byte",
+                          "example": null,
+                          "nullable": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "error": {
+                      "example": null
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Datos invalidos",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar el DTE antes de reintentar la anulacion",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": false
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "SAT no respondio a tiempo; consulte el DTE antes de reintentar."
+                    },
+                    "data": {
+                      "example": null
+                    },
+                    "error": {
+                      "properties": {
+                        "step": {
+                          "type": "string",
+                          "example": "anulacion_dte"
+                        },
+                        "timeout": {
+                          "type": "boolean",
+                          "example": true
+                        },
+                        "resultado_indeterminado": {
+                          "type": "boolean",
+                          "example": true
+                        },
+                        "estado_consultado": {
+                          "type": "string",
+                          "example": "V",
+                          "nullable": true
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/nombre-receptor": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Consultar nombre por NIT o DPI/CUI",
+        "operationId": "nombreReceptorNit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "nit_receptor": {
+                    "description": "NIT o CF. No enviar junto con cui_receptor.",
+                    "type": "string",
+                    "example": "5487981"
+                  },
+                  "cui_receptor": {
+                    "description": "DPI/CUI de 13 dígitos. No enviar junto con nit_receptor.",
+                    "type": "string",
+                    "example": "1234567890101"
+                  }
+                },
+                "type": "object",
+                "oneOf": [
+                  {
+                    "required": [
+                      "nit_receptor"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "cui_receptor"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nombre obtenido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "No encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "Datos inválidos o, en sandbox, NIT o DPI/CUI del receptor erróneo.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/nombre-receptor-cui": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Alias compatible para consultar nombre por DPI/CUI",
+        "operationId": "nombreReceptorCui",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "cui_receptor"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "cui_receptor": {
+                    "description": "DPI/CUI de 13 digitos. Se permiten espacios o guiones.",
+                    "type": "string",
+                    "example": "1234567890101"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Nombre obtenido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Nombre obtenido correctamente"
+                    },
+                    "data": {
+                      "properties": {
+                        "nit": {
+                          "type": "string",
+                          "example": ""
+                        },
+                        "cui": {
+                          "type": "string",
+                          "example": "1234567890101"
+                        },
+                        "nombre": {
+                          "type": "string",
+                          "example": "CLIENTE DE EJEMPLO"
+                        },
+                        "encontrado": {
+                          "type": "boolean",
+                          "example": true
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "error": {
+                      "example": null
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "DPI/CUI inválido o inexistente en sandbox.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "No encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/simular-recibido": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Simular un DTE recibido en sandbox",
+        "description": "Disponible solo con token sandbox y en el prefijo fel. Genera localmente un DTE ficticio con el NIT y nombre del cliente como receptor. Devuelve XML y PDF con marca de agua. Se lista como RECIBIDO, admite descargas y queda fuera de la anulación. No consulta SAT ni consume plan.",
+        "operationId": "simularRecibido",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "items"
+                ],
+                "properties": {
+                  "nit": {
+                    "description": "NIT del cliente receptor.",
+                    "type": "string",
+                    "example": "1007"
+                  },
+                  "token_fel": {
+                    "description": "Token FEL cifrado, obligatorio para clientes no delegados. Se omite o ignora para clientes delegados verificados.",
+                    "type": "string"
+                  },
+                  "nit_emisor": {
+                    "description": "NIT con dígito verificador válido, distinto al del cliente receptor.",
+                    "type": "string",
+                    "nullable": true,
+                    "default": "1000004"
+                  },
+                  "nombre_emisor": {
+                    "type": "string",
+                    "nullable": true,
+                    "default": "EMISOR SANDBOX - SIN VALIDEZ FISCAL"
+                  },
+                  "fecha_emision": {
+                    "description": "Fecha normalizada al mismo rango que emitir-factura.",
+                    "type": "string",
+                    "format": "date",
+                    "nullable": true
+                  },
+                  "tipo_dte": {
+                    "type": "string",
+                    "nullable": true,
+                    "default": "FACT",
+                    "enum": [
+                      "FACT",
+                      "FPEQ"
+                    ]
+                  },
+                  "items": {
+                    "$ref": "#/components/schemas/EmitirDocumentoRequest/properties/items"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documento recibido simulado correctamente",
+            "headers": {
+              "X-FEL-Sandbox": {
+                "schema": {
+                  "type": "string",
+                  "example": "true"
+                }
+              },
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Documento recibido simulado correctamente"
+                    },
+                    "sandbox": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "error": {
+                      "example": null
+                    },
+                    "data": {
+                      "properties": {
+                        "fase_id": {
+                          "type": "integer",
+                          "example": 1
+                        },
+                        "numero_autorizacion": {
+                          "type": "string",
+                          "format": "uuid",
+                          "example": "00000000-1A2B-4C4D-8E9F-001122334455"
+                        },
+                        "serie": {
+                          "type": "string",
+                          "example": "SB000000"
+                        },
+                        "numero": {
+                          "type": "string"
+                        },
+                        "fecha_emision": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "fecha_certificacion": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "numero_acceso": {
+                          "type": "string",
+                          "example": null,
+                          "nullable": true
+                        },
+                        "xml": {
+                          "type": "string",
+                          "format": "byte"
+                        },
+                        "pdf": {
+                          "type": "string",
+                          "format": "byte"
+                        },
+                        "estado": {
+                          "type": "string",
+                          "example": "EMITIDO"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El NIT no coincide con el token FEL"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso al cliente"
+          },
+          "404": {
+            "description": "El token no es sandbox"
+          },
+          "422": {
+            "description": "Datos inválidos, incluido un NIT emisor inválido o igual al del receptor"
+          },
+          "429": {
+            "description": "Demasiadas solicitudes"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/consultar-documentos": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Consultar documentos DTE",
+        "description": "En sandbox, EMITIDOS lista los documentos emitidos por el cliente. RECIBIDOS lista sus documentos simulados y los que otro cliente del mismo integrador emitió a su NIT. Una anulación hecha por el emisor se refleja en RECIBIDOS. Para descargar un recibido, envíe el NIT del cliente receptor como nit_receptor, junto con el número de autorización.",
+        "operationId": "consultarDocumentos",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "tipo_operacion"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "numero_autorizacion": {
+                    "description": "Filtro disponible en sandbox.",
+                    "type": "string",
+                    "format": "uuid",
+                    "example": "00000000-1A2B-4C4D-8E9F-001122334455"
+                  },
+                  "fecha_inicio": {
+                    "type": "string",
+                    "example": "01-01-2026"
+                  },
+                  "fecha_fin": {
+                    "type": "string",
+                    "example": "31-01-2026"
+                  },
+                  "tipo_documento": {
+                    "type": "string",
+                    "enum": [
+                      "FACT",
+                      "FPEQ",
+                      "FCAM",
+                      "FCAP",
+                      "NABN",
+                      "NCRE",
+                      "NDEB",
+                      "NEV",
+                      "RANT",
+                      "RDON",
+                      "RECI"
+                    ]
+                  },
+                  "estado_dte": {
+                    "type": "string",
+                    "enum": [
+                      "VIGENTE",
+                      "ANULADO",
+                      "RECHAZADO",
+                      "V",
+                      "I",
+                      "R"
+                    ]
+                  },
+                  "nit_receptor": {
+                    "type": "string",
+                    "example": "CF"
+                  },
+                  "tipo_operacion": {
+                    "type": "string",
+                    "enum": [
+                      "EMITIDOS",
+                      "RECIBIDOS",
+                      "E",
+                      "R"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Documentos obtenidos",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "Campos requeridos ausentes o filtros invalidos",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/descargar-xml": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Descargar XML de DTE",
+        "operationId": "descargarXml",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "nit_receptor",
+                  "numero_autorizacion"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "nit_receptor": {
+                    "description": "NIT, CUI de 13 dígitos o CF usado como IDReceptor al emitir el DTE.",
+                    "type": "string",
+                    "example": "CF"
+                  },
+                  "numero_autorizacion": {
+                    "type": "string",
+                    "example": "UUID-DTE"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "XML obtenido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "No encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/json": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Obtener DTE convertido a JSON",
+        "operationId": "descargarJson",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "nit_receptor",
+                  "numero_autorizacion"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "nit_receptor": {
+                    "type": "string",
+                    "example": "CF"
+                  },
+                  "numero_autorizacion": {
+                    "type": "string",
+                    "example": "UUID-DTE"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON obtenido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "No encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/descargar-pdf": {
+      "post": {
+        "tags": [
+          "Agencia Virtual"
+        ],
+        "summary": "Descargar PDF de DTE",
+        "operationId": "descargarPdf",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "nit_receptor",
+                  "numero_autorizacion"
+                ],
+                "properties": {
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567"
+                  },
+                  "token_fel": {
+                    "description": "Token encriptado FEL del cliente",
+                    "type": "string"
+                  },
+                  "nit_receptor": {
+                    "type": "string",
+                    "example": "CF"
+                  },
+                  "numero_autorizacion": {
+                    "type": "string",
+                    "example": "UUID-DTE"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PDF obtenido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "400": {
+            "description": "Token invalido o NIT inconsistente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Plan no activo o limite excedido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "No encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "No autenticado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/catalogos": {
+      "get": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Consultar configuración, planes, cuentas bancarias y regímenes",
+        "operationId": "integratorCatalogos",
+        "responses": {
+          "200": {
+            "description": "Catálogos disponibles. data.preferencias_facturacion contiene los predeterminados; modo_receptor_factura se conserva por compatibilidad. data.regimenes lista los id válidos para cliente_type_id en modo consulta. Incluye X-Correlation-ID.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              },
+              "X-Correlation-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer ausente o inválido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario sin rol INTEGRATOR o sin integrador único asociado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/clientes": {
+      "get": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Listar clientes propios y su plan vigente",
+        "description": "Lista únicamente clientes del integrador autenticado. Cada elemento incluye id, nombre, nit y plan_vigente. plan_vigente es null cuando no existe; de lo contrario incluye inscripcion_id, plan, solicitudes_utilizadas, solicitudes_disponibles, fecha_inicio y fecha_fin. Incluye planes contratados por portal o API.",
+        "operationId": "integratorListarClientes",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Página solicitada.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Resultados por página; mínimo 1 y máximo 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Clientes propios paginados. Incluye X-Correlation-ID.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              },
+              "X-Correlation-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "example": 1042
+                          },
+                          "nombre": {
+                            "type": "string",
+                            "example": "Cliente de ejemplo"
+                          },
+                          "nit": {
+                            "type": "string",
+                            "example": "12345678"
+                          },
+                          "plan_vigente": {
+                            "properties": {
+                              "inscripcion_id": {
+                                "type": "integer",
+                                "example": 2054
+                              },
+                              "plan": {
+                                "properties": {
+                                  "id": {
+                                    "type": "integer",
+                                    "example": 3
+                                  },
+                                  "nombre": {
+                                    "type": "string",
+                                    "example": "EMPRENDEDOR"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "solicitudes_utilizadas": {
+                                "type": "integer",
+                                "example": 13
+                              },
+                              "solicitudes_disponibles": {
+                                "type": "integer",
+                                "example": 431
+                              },
+                              "fecha_inicio": {
+                                "type": "string",
+                                "format": "date",
+                                "example": "2026-10-01"
+                              },
+                              "fecha_fin": {
+                                "type": "string",
+                                "format": "date",
+                                "example": "2026-10-31"
+                              }
+                            },
+                            "type": "object",
+                            "nullable": true
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "meta": {
+                      "properties": {
+                        "current_page": {
+                          "type": "integer",
+                          "example": 1
+                        },
+                        "last_page": {
+                          "type": "integer",
+                          "example": 1
+                        },
+                        "per_page": {
+                          "type": "integer",
+                          "example": 25
+                        },
+                        "total": {
+                          "type": "integer",
+                          "example": 1
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer ausente o inválido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Usuario sin rol INTEGRATOR o sin integrador único asociado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Crear cliente, validar SAT/FEL e inscribir plan",
+        "description": "Único paso del registro. El modo delegado es el predeterminado. Usa establecimiento_numero o el primer establecimiento devuelto por SAT y emite y anula un DTE de prueba. Delegado requiere OPERADOR-FEL y CONSULTA-FEL para FELCORE SOLUTIONS. El modo consulta requiere solo CONSULTA-FEL, usa el régimen indicado, no valida firma y devuelve establecimientos vacíos. Con permisos automatico la API asigna y acepta los roles. Con permisos manual el cliente asigna los roles previamente y la API los acepta. La contraseña de Agencia Virtual usada para asignar roles no se guarda. El usuario, cliente, establecimientos cuando corresponda e inscripción se guardan en una transacción. El nombre SAT se devuelve tras completar el registro. PREPAGO dispone de hasta 15 solicitudes mientras el depósito total no haya sido aprobado; al aprobar el total recupera el cupo completo. FREE y POSTPAGO conservan el cupo normal. Un resultado SAT incierto se consulta y valida antes de reintentar la firma. Idempotency-Key es opcional; la plataforma recupera operaciones por NIT y payload exactos. receptor_factura acepta cliente, integrador u otro y por omisión usa las preferencias del integrador. Si es otro, nit_receptor_otro es obligatorio y su nombre fiscal se verifica en SAT. correos_plan permite seleccionar integrador, cliente u otro por categoría; correo_otro es obligatorio para otro. Cada dato no personalizado hereda la configuración actual del integrador; las excepciones se guardan para el cliente. En la creación y los reintentos exitosos, token_fel contiene el NIT y la contraseña de firma FEL cifrados en modo delegado. En consulta contiene el NIT cifrado con ambas contraseñas vacías. El campo se omite para tokens de cuenta Odoo.",
+        "operationId": "integratorCrearCliente",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Opcional. UUID generado por el integrador. Si se omite, la plataforma genera una clave interna y recupera reintentos por NIT y payload exactos. Si se envía, reutilizar la misma key con el mismo payload; la misma key con otro payload responde 409.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "018f3b59-4e31-7bcb-b9cc-10d6f6522d77"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "nit",
+                  "email",
+                  "telefono",
+                  "plan_id"
+                ],
+                "properties": {
+                  "external_id": {
+                    "type": "string",
+                    "example": "acme-1042",
+                    "nullable": true
+                  },
+                  "receptor_factura": {
+                    "description": "Si se omite usa el predeterminado del integrador.",
+                    "type": "string",
+                    "example": "cliente",
+                    "nullable": true,
+                    "enum": [
+                      "cliente",
+                      "integrador",
+                      "otro"
+                    ]
+                  },
+                  "nit_receptor_otro": {
+                    "description": "Obligatorio si receptor_factura es otro. El nombre se obtiene de SAT.",
+                    "type": "string",
+                    "example": "1234567-8",
+                    "nullable": true
+                  },
+                  "correos_plan": {
+                    "description": "Opcional; categorías omitidas usan el predeterminado del integrador.",
+                    "properties": {
+                      "factura": {
+                        "$ref": "#/components/schemas/PlanEmailDestination"
+                      },
+                      "pagos": {
+                        "$ref": "#/components/schemas/PlanEmailDestination"
+                      },
+                      "vencimientos": {
+                        "$ref": "#/components/schemas/PlanEmailDestination"
+                      },
+                      "avisos": {
+                        "$ref": "#/components/schemas/PlanEmailDestination"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "nit": {
+                    "type": "string",
+                    "example": "1234567-8"
+                  },
+                  "modo": {
+                    "type": "string",
+                    "default": "delegado",
+                    "enum": [
+                      "delegado",
+                      "consulta"
+                    ]
+                  },
+                  "permisos": {
+                    "description": "Con automatico la API asigna y acepta roles. Con manual el cliente los asigna previamente.",
+                    "type": "string",
+                    "default": "automatico",
+                    "enum": [
+                      "automatico",
+                      "manual"
+                    ]
+                  },
+                  "cliente_type_id": {
+                    "description": "Obligatorio en consulta. ID existente en cliente_types. Se ignora en delegado, que deriva el régimen de SAT.",
+                    "type": "integer",
+                    "example": 2
+                  },
+                  "password_sat": {
+                    "description": "Obligatorio con permisos automatico. Omitir con permisos manual.",
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "codigo_2fa": {
+                    "description": "Código vigente de la app Authenticator del cliente, solo si su cuenta SAT tiene 2FA; vence en ~30 s; no se almacena; alternativa: permisos=manual. Se excluye de la huella de idempotencia.",
+                    "type": "string",
+                    "format": "password",
+                    "nullable": true
+                  },
+                  "password_fel": {
+                    "description": "Obligatorio en delegado. Omitir en consulta.",
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "example": "cliente@ejemplo.com"
+                  },
+                  "telefono": {
+                    "type": "string",
+                    "example": "55551234"
+                  },
+                  "plan_id": {
+                    "type": "integer",
+                    "example": 2
+                  },
+                  "establecimiento_numero": {
+                    "description": "Opcional en delegado. Si se omite, se utiliza el primer establecimiento devuelto por SAT. Se ignora en consulta.",
+                    "type": "string",
+                    "example": "2",
+                    "nullable": true
+                  }
+                },
+                "type": "object",
+                "example": {
+                  "modo": "consulta",
+                  "permisos": "manual",
+                  "cliente_type_id": 2,
+                  "nit": "1234567-8",
+                  "email": "cliente@example.test",
+                  "telefono": "55551234",
+                  "plan_id": 2
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Cliente e inscripción creados; incluye receptor_factura, nit_receptor_otro, nombre_receptor_otro, correos_plan, token_fel y X-Correlation-ID.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              },
+              "X-Correlation-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Replay idempotente del cliente existente. Un alta histórica en modo token se recupera con la misma clave y el payload coincidente sin modo.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "401": {
+            "description": "Token Bearer ausente o inválido, credenciales SAT inválidas o código Authenticator requerido por SAT.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "409": {
+            "description": "Key con payload distinto, dato duplicado u operación pendiente/incierta",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "Validación de entrada o SAT/FEL rechazada. modo=token devuelve un error en error.details.modo por el doble factor (2FA) de SAT. Si faltan roles delegados, error.code es sat_permissions_missing y faltantes contiene los nombres de los roles en el nivel raíz de la respuesta.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "502": {
+            "description": "No fue posible consultar SAT o SAT rechazó el código Authenticator.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "504": {
+            "description": "Resultado SAT incierto; reintentar con el mismo payload para recuperar el DTE exacto sin volver a firmarlo",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/clientes/{cliente_id}": {
+      "get": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Consultar cliente propio",
+        "description": "Devuelve el cliente y plan_vigente con inscripción, consumo, solicitudes disponibles y fechas. Nunca devuelve token_fel ni credenciales SAT/FEL.",
+        "operationId": "integratorConsultarCliente",
+        "parameters": [
+          {
+            "name": "cliente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cliente propio con plan_vigente o null",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cliente de otro integrador",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "Cliente no encontrado",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/clientes/{cliente_id}/inscripciones": {
+      "post": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Solicitar inscripción de plan",
+        "description": "El servidor deriva precio, límites, fechas, modalidad, receptor_factura y estado. receptor_factura es el snapshot del cliente para ese ciclo. PREPAGO inicia uso_limitado con hasta 15 solicitudes hasta que los pagos aprobados cubran el precio completo; FREE y POSTPAGO inician aprobado. estado_vigencia indica pendiente, vigente o finalizado y origen_ciclo identifica cómo nació el ciclo. La respuesta incluye solicitudes_utilizadas y solicitudes_disponibles. Si existe un plan vigente, la compra pagada queda pendiente; sus fechas son estimadas y se recalculan a hoy y hoy + 30 días cuando se activa. Si un cliente borrado se registra nuevamente con el mismo NIT y solicita FREE antes del vencimiento, se restaura el ciclo con sus fechas y consumo; origen_ciclo será restauracion. Después del vencimiento, FREE puede renovarse y el scheduler realiza la renovación automática.",
+        "operationId": "integratorCrearInscripcion",
+        "parameters": [
+          {
+            "name": "cliente_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID generado y persistido por el integrador antes de una operación nueva. Ante timeout o respuesta perdida, reutilizar la misma key con el mismo payload; no generar otra. Misma key con otro payload responde 409. No confundir con X-Correlation-ID, generado por la plataforma.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "plan_id"
+                ],
+                "properties": {
+                  "plan_id": {
+                    "type": "integer",
+                    "example": 2
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Inscripción creada",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Replay idempotente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Cliente de otro integrador",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "409": {
+            "description": "subscription_conflict: key conflictiva, renovación FREE no disponible o segunda inscripción pendiente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "Payload inválido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/inscripciones/{inscripcion_id}": {
+      "get": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Consultar inscripción, saldos y boletas",
+        "operationId": "integratorConsultarInscripcion",
+        "parameters": [
+          {
+            "name": "inscripcion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado para polling",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Inscripción de otro integrador",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "404": {
+            "description": "Inscripción no encontrada",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/inscripciones/{inscripcion_id}/boletas": {
+      "post": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Presentar boleta total o parcial",
+        "description": "Recibe el comprobante en Base64 puro o como Data URI. La plataforma decodifica, detecta el MIME real y lo adjunta de forma privada. No activa al cargar. DEV/SUPERADMIN aprueba o rechaza; completar el pago habilita el cupo total de PREPAGO sin adelantar ciclos pendientes. Los pagos pendientes cuentan para impedir sobrepago. Una referencia pendiente o aprobada no puede repetirse en la misma cuenta y plan, ignorando mayúsculas y espacios exteriores. Los ciclos reemplazados no reciben pagos. Las boletas validadas conservan sus datos; una boleta rechazada permite presentar una nueva.",
+        "operationId": "integratorCrearBoleta",
+        "parameters": [
+          {
+            "name": "inscripcion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID generado y persistido por el integrador antes de una operación nueva. Ante timeout o respuesta perdida, reutilizar la misma key con el mismo payload; no generar otra. Misma key con otro payload responde 409. No confundir con X-Correlation-ID, generado por la plataforma.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "required": [
+                  "banco_cuenta_id",
+                  "referencia",
+                  "valor",
+                  "deposito_comprobante"
+                ],
+                "properties": {
+                  "banco_cuenta_id": {
+                    "type": "integer",
+                    "example": 1
+                  },
+                  "referencia": {
+                    "type": "string",
+                    "example": "DEP-92812"
+                  },
+                  "valor": {
+                    "description": "Máximo dos decimales; no puede superar el saldo disponible para boletas.",
+                    "type": "number",
+                    "format": "decimal",
+                    "example": 75.5,
+                    "maximum": 999999.99,
+                    "minimum": 0.01
+                  },
+                  "deposito_comprobante": {
+                    "description": "Base64 puro o Data URI de JPG, JPEG, PNG, WebP o PDF; máximo 4 MB decodificados.",
+                    "type": "string",
+                    "format": "byte",
+                    "example": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ..."
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Boleta pendiente creada; no expone URL pública",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Replay idempotente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "403": {
+            "description": "Inscripción de otro integrador",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "409": {
+            "description": "Sobrepago, referencia duplicada, plan pagado o reemplazado, o conflicto idempotente",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "Base64, formato, tamaño o payload inválido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/integrador/operaciones/{idempotency_key}": {
+      "get": {
+        "tags": [
+          "Onboarding integradores"
+        ],
+        "summary": "Consultar operación idempotente",
+        "description": "Estados: processing, sat_validated, succeeded, failed y uncertain. Ante timeout, consultar con la misma idempotency_key si fue enviada. Un reintento de crear cliente con el mismo NIT y payload exacto recupera la factura de prueba pendiente; no vuelve a firmar hasta descartar una coincidencia SAT.",
+        "operationId": "integratorConsultarOperacion",
+        "parameters": [
+          {
+            "name": "idempotency_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado de la operación",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegratorApiEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Operación inexistente o perteneciente a otro integrador",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          },
+          "422": {
+            "description": "UUID inválido",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-recibo-donacion": {
+      "post": {
+        "tags": [
+          "Entidades no lucrativas"
+        ],
+        "summary": "Emitir Recibo por Donación (RDON)",
+        "description": "Solo clientes registrados como entidad no lucrativa. Admite CF, bienes y servicios, y no lleva IVA. FelCore agrega el tipo de personería que SAT reporta para el emisor y la frase de exención de IVA escenario 4 (aportes y donaciones); SAT valida que la personería pueda emitir RDON.",
+        "operationId": "emitirReciboDonacion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recibo por Donación emitido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación o régimen inválido; un cliente que no es entidad no lucrativa recibe \"El régimen del cliente no permite este tipo de DTE\"; sin personería SAT no se firma"
+          },
+          "502": {
+            "description": "SAT rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/fel/emitir-recibo": {
+      "post": {
+        "tags": [
+          "Entidades no lucrativas"
+        ],
+        "summary": "Emitir Recibo (RECI)",
+        "description": "Solo clientes registrados como entidad no lucrativa. Admite CF, bienes y servicios, y no lleva IVA. Requiere escenario_exento con la base legal de la exención; SAT valida personería y clasificación del establecimiento.",
+        "operationId": "emitirRecibo",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EmitirDteAdicionalRequest"
+                  },
+                  {
+                    "required": [
+                      "escenario_exento"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recibo emitido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DteEmitidoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Token o establecimiento inválido"
+          },
+          "401": {
+            "description": "No autenticado"
+          },
+          "403": {
+            "description": "Sin acceso, plan activo o cuota"
+          },
+          "422": {
+            "description": "Validación, escenario o régimen inválido; un cliente que no es entidad no lucrativa recibe \"El régimen del cliente no permite este tipo de DTE\""
+          },
+          "502": {
+            "description": "SAT rechazó o devolvió una respuesta incompleta"
+          },
+          "504": {
+            "description": "Resultado SAT indeterminado; consultar antes de reintentar"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "LoginRequest": {
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "dev@tuempresa.com"
+          },
+          "password": {
+            "type": "string",
+            "example": "tu_password"
+          },
+          "device_name": {
+            "type": "string",
+            "example": "postman"
+          },
+          "sandbox": {
+            "description": "Emite un token limitado al sandbox FEL.",
+            "type": "boolean",
+            "example": true,
+            "default": false
+          }
+        },
+        "type": "object"
+      },
+      "EmitirDocumentoRequest": {
+        "description": "NIT/CUI verificados antes de firmar. Nombre oficial SAT/RENAP. Identificador inválido o inexistente: 422, NIT erróneo (o CUI erróneo si se envía CUI), sin firmar. Otros 4xx SAT también rechazan el receptor, excepto 401/403/408/429. Estos últimos, los 5xx y los errores de conexión o timeout responden 502 sin emitir. CF usa CONSUMIDOR FINAL y conserva sus restricciones por monto y tipo de DTE. Caché compartida: nombres 24 horas, inexistentes 10 minutos solo ante 404 o 2xx sin nombre; otros errores no se guardan.",
+        "required": [
+          "nit",
+          "direccion_receptor",
+          "establecimiento",
+          "items"
+        ],
+        "properties": {
+          "nit": {
+            "type": "string",
+            "example": "1234567"
+          },
+          "token_fel": {
+            "description": "Token encriptado FEL del cliente",
+            "type": "string"
+          },
+          "nit_receptor": {
+            "description": "NIT o CF. No enviar junto con cui_receptor. CF no se permite cuando el total es Q2,500.00 o superior.",
+            "type": "string",
+            "example": "CF"
+          },
+          "cui_receptor": {
+            "description": "DPI/CUI de 13 dígitos. No enviar junto con nit_receptor.",
+            "type": "string",
+            "example": "1234567890101"
+          },
+          "direccion_receptor": {
+            "type": "string",
+            "example": "Ciudad"
+          },
+          "correo_receptor": {
+            "type": "string",
+            "format": "email",
+            "example": "cliente@correo.com",
+            "nullable": true
+          },
+          "municipio_receptor": {
+            "type": "string",
+            "example": "Guatemala",
+            "nullable": true
+          },
+          "departamento_receptor": {
+            "type": "string",
+            "example": "Guatemala",
+            "nullable": true
+          },
+          "pais": {
+            "type": "string",
+            "example": "GT",
+            "nullable": true
+          },
+          "codigo_postal": {
+            "type": "integer",
+            "example": 1,
+            "nullable": true
+          },
+          "establecimiento": {
+            "type": "integer",
+            "example": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "required": [
+                "cantidad",
+                "descripcion",
+                "precio",
+                "tipo"
+              ],
+              "properties": {
+                "cantidad": {
+                  "type": "number",
+                  "format": "float",
+                  "example": 1
+                },
+                "descripcion": {
+                  "type": "string",
+                  "example": "Servicio de ejemplo"
+                },
+                "precio": {
+                  "type": "number",
+                  "format": "float",
+                  "example": 100
+                },
+                "tipo": {
+                  "type": "string",
+                  "example": "S",
+                  "enum": [
+                    "B",
+                    "S"
+                  ]
+                },
+                "descuento": {
+                  "type": "number",
+                  "format": "float",
+                  "example": 0,
+                  "nullable": true
+                },
+                "codigo_combustible": {
+                  "description": "Solo rutas de combustible. Al menos un ítem debe incluirlo. Sin código: IVA normal. Cantidad en galones y precio de bomba con IVA e IDP incluidos. Códigos 18-21 solo durante la exención Decreto 22-2026.",
+                  "type": "integer",
+                  "example": 1,
+                  "nullable": true,
+                  "enum": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    18,
+                    19,
+                    20,
+                    21
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "periodos": {
+            "type": "integer",
+            "example": 0,
+            "nullable": true
+          },
+          "abono": {
+            "type": "number",
+            "format": "float",
+            "example": 0,
+            "nullable": true
+          },
+          "fecha_fin": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-31",
+            "nullable": true
+          },
+          "fecha_emision": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-08-20",
+            "nullable": true
+          },
+          "descargar_pdf": {
+            "description": "Si se omite o es false, no descarga el PDF y data.pdf es null. Envia true para descargarlo. Conserva XML y autorizacion.",
+            "type": "boolean",
+            "example": false,
+            "default": false
+          },
+          "cobros_cuenta_ajena": {
+            "description": "Opcional. Complemento SAT Cobro por cuenta ajena (Reglas y Validaciones FEL v2.1 §3.9): solo FACT/FCAM de régimen general; en pequeño contribuyente se ignora y se emite la factura normal (FPEQ/FCAP) sin el complemento. El servidor calcula IVA (base_imponible × 12%) y total (DAI + IVA + otros). Estos montos no se suman al gran total del documento.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CobroCuentaAjena"
+            },
+            "nullable": true,
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "type": "object",
+        "oneOf": [
+          {
+            "required": [
+              "nit_receptor"
+            ]
+          },
+          {
+            "required": [
+              "cui_receptor"
+            ]
+          }
+        ]
+      },
+      "AnularDocumentoRequest": {
+        "required": [
+          "nit",
+          "numero_autorizacion",
+          "nit_receptor"
+        ],
+        "properties": {
+          "nit": {
+            "type": "string",
+            "example": "1234567"
+          },
+          "token_fel": {
+            "description": "Token encriptado FEL del cliente",
+            "type": "string"
+          },
+          "numero_autorizacion": {
+            "type": "string",
+            "example": "UUID-DTE"
+          },
+          "nit_receptor": {
+            "type": "string",
+            "example": "CF"
+          },
+          "observacion": {
+            "type": "string",
+            "example": "Anulacion solicitada por cliente",
+            "nullable": true
+          },
+          "descargar_pdf": {
+            "description": "Si se omite o es false, no descarga el PDF y data.pdf es null. Una anulacion confirmada devuelve su XML firmado.",
+            "type": "boolean",
+            "example": false,
+            "default": false
+          }
+        },
+        "type": "object"
+      },
+      "CobroCuentaAjena": {
+        "required": [
+          "nit_tercero",
+          "numero_documento",
+          "fecha_documento",
+          "concepto"
+        ],
+        "properties": {
+          "nit_tercero": {
+            "description": "NIT del contribuyente por quien se cobra. Se aceptan guiones; SAT valida dígito verificador y RTU activo.",
+            "type": "string",
+            "example": "1234567",
+            "maxLength": 13
+          },
+          "numero_documento": {
+            "type": "string",
+            "example": "DUCA-0001",
+            "maxLength": 36
+          },
+          "fecha_documento": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-10-30"
+          },
+          "concepto": {
+            "type": "string",
+            "example": "Impuestos de importación",
+            "maxLength": 100
+          },
+          "base_imponible": {
+            "description": "Base sobre la que se cobró IVA; máximo 2 decimales. Default 0.",
+            "type": "number",
+            "example": 100,
+            "nullable": true,
+            "minimum": 0
+          },
+          "monto_dai": {
+            "description": "Derechos Arancelarios a la Importación; máximo 2 decimales. Default 0.",
+            "type": "number",
+            "example": 15.5,
+            "nullable": true,
+            "minimum": 0
+          },
+          "monto_otros": {
+            "description": "Otros cobros por cuenta ajena; máximo 2 decimales. Default 0.",
+            "type": "number",
+            "example": 0,
+            "nullable": true,
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      },
+      "ReferenciaNota": {
+        "required": [
+          "numero_autorizacion",
+          "fecha_emision",
+          "serie",
+          "numero"
+        ],
+        "properties": {
+          "numero_autorizacion": {
+            "type": "string",
+            "format": "uuid",
+            "example": "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+          },
+          "fecha_emision": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-09-01"
+          },
+          "serie": {
+            "type": "string",
+            "example": "AAAA",
+            "maxLength": 20
+          },
+          "numero": {
+            "type": "string",
+            "example": "123456789"
+          },
+          "motivo_ajuste": {
+            "type": "string",
+            "example": "Ajuste de precio",
+            "nullable": true,
+            "maxLength": 200
+          }
+        },
+        "type": "object"
+      },
+      "TrasladoMercancias": {
+        "required": [
+          "id_transportista",
+          "tipo_documento_transportista",
+          "nombre_transportista",
+          "placa",
+          "direccion_procedencia",
+          "nit_cui_consignatario",
+          "nombre_consignatario",
+          "direccion_destino",
+          "motivo"
+        ],
+        "properties": {
+          "id_transportista": {
+            "type": "string",
+            "example": "5487981",
+            "maxLength": 18
+          },
+          "tipo_documento_transportista": {
+            "type": "string",
+            "example": "NIT",
+            "enum": [
+              "CUI",
+              "NIT",
+              "Extranjero"
+            ]
+          },
+          "nombre_transportista": {
+            "type": "string",
+            "example": "TRANSPORTISTA DE EJEMPLO",
+            "maxLength": 50
+          },
+          "placa": {
+            "type": "string",
+            "example": "P123ABC",
+            "maxLength": 10
+          },
+          "direccion_procedencia": {
+            "type": "string",
+            "example": "Bodega central",
+            "maxLength": 120
+          },
+          "nit_cui_consignatario": {
+            "type": "string",
+            "example": "1234567",
+            "maxLength": 13
+          },
+          "nombre_consignatario": {
+            "type": "string",
+            "example": "CONSIGNATARIO DE EJEMPLO",
+            "maxLength": 50
+          },
+          "direccion_destino": {
+            "type": "string",
+            "example": "Bodega destino",
+            "maxLength": 500
+          },
+          "motivo": {
+            "type": "string",
+            "example": "Traslado de mercancía",
+            "maxLength": 500
+          }
+        },
+        "type": "object"
+      },
+      "EmitirDteAdicionalRequest": {
+        "description": "Enviar nit_receptor o cui_receptor, no ambos. NIT/CUI verificados antes de firmar. Nombre oficial SAT/RENAP. Identificador inválido o inexistente: 422, NIT erróneo (o CUI erróneo si se envía CUI), sin firmar. Otros 4xx SAT también rechazan el receptor, excepto 401/403/408/429. Estos últimos, los 5xx y los errores de conexión o timeout responden 502 sin emitir. CF usa CONSUMIDOR FINAL y conserva sus restricciones por monto y tipo de DTE. Caché compartida: nombres 24 horas, inexistentes 10 minutos solo ante 404 o 2xx sin nombre; otros errores no se guardan.",
+        "required": [
+          "nit",
+          "direccion_receptor",
+          "establecimiento",
+          "items"
+        ],
+        "properties": {
+          "nit": {
+            "type": "string",
+            "example": "1234567"
+          },
+          "token_fel": {
+            "description": "Token encriptado FEL del cliente",
+            "type": "string"
+          },
+          "nit_receptor": {
+            "description": "NIT o CF. CF únicamente se admite en NABN, RDON y RECI.",
+            "type": "string",
+            "example": "5487981"
+          },
+          "cui_receptor": {
+            "description": "DPI/CUI de 13 dígitos.",
+            "type": "string",
+            "example": "1234567890101"
+          },
+          "direccion_receptor": {
+            "type": "string",
+            "example": "Ciudad"
+          },
+          "correo_receptor": {
+            "type": "string",
+            "format": "email",
+            "example": "cliente@correo.com",
+            "nullable": true
+          },
+          "municipio_receptor": {
+            "type": "string",
+            "example": "Guatemala",
+            "nullable": true
+          },
+          "departamento_receptor": {
+            "type": "string",
+            "example": "Guatemala",
+            "nullable": true
+          },
+          "pais": {
+            "type": "string",
+            "example": "GT",
+            "nullable": true
+          },
+          "codigo_postal": {
+            "type": "integer",
+            "example": 1,
+            "nullable": true
+          },
+          "establecimiento": {
+            "type": "integer",
+            "example": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "required": [
+                "cantidad",
+                "descripcion",
+                "precio",
+                "tipo"
+              ],
+              "properties": {
+                "cantidad": {
+                  "type": "number",
+                  "example": 1
+                },
+                "descripcion": {
+                  "type": "string",
+                  "example": "Concepto de ejemplo"
+                },
+                "precio": {
+                  "type": "number",
+                  "example": 100
+                },
+                "tipo": {
+                  "description": "NEV solo B; RANT solo S.",
+                  "type": "string",
+                  "example": "B",
+                  "enum": [
+                    "B",
+                    "S"
+                  ]
+                },
+                "descuento": {
+                  "type": "number",
+                  "example": 0,
+                  "nullable": true
+                }
+              },
+              "type": "object"
+            },
+            "maxItems": 100
+          },
+          "tipo_nota": {
+            "description": "Requerido únicamente para NABN. rebaja_inventario corresponde a Documento de rebaja de inventarios; vendedor_intermediario corresponde a Vendedor intermediario de productos agropecuarios, artesanales y productos reciclados.",
+            "type": "string",
+            "example": "rebaja_inventario",
+            "enum": [
+              "rebaja_inventario",
+              "vendedor_intermediario"
+            ]
+          },
+          "referencia": {
+            "$ref": "#/components/schemas/ReferenciaNota"
+          },
+          "traslado": {
+            "$ref": "#/components/schemas/TrasladoMercancias"
+          },
+          "escenario_exento": {
+            "description": "Requerido para RDON (4 aportes y donaciones, 35 donaciones para la atención al cáncer) y RECI. En RECI, código de escenario SAT de la frase de exención de IVA: 2 instituciones fiscalizadas por la SIB, 5 cuotas periódicas a asociaciones, 6 servicios exentos de asociaciones y fundaciones, 8 centros educativos, 16 universidades, 20 aportes a sociedades de emprendimiento, 33 cuotas de condóminos (propiedad horizontal, no afecto).",
+            "type": "integer",
+            "example": 5,
+            "enum": [
+              2,
+              5,
+              6,
+              8,
+              16,
+              20,
+              33,
+              4,
+              35
+            ]
+          },
+          "escenario_exento_isr": {
+            "description": "Opcional en RECI (1, 2, 3, 4, 8, 12) y RDON (1, 3, 4, 8). Frase tipo 8: 1 universidades, 2 centros educativos privados, 3 iglesias, 4 entes no lucrativos, 8 entidades del Estado, 12 rentas no afectas por cuotas de condóminos (art. 10 LAT). SAT valida la personería; si se omite, conserva las frases del emisor.",
+            "type": "integer",
+            "example": 3,
+            "nullable": true,
+            "enum": [
+              1,
+              2,
+              3,
+              4,
+              8,
+              12
+            ]
+          },
+          "fecha_emision": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-09-25",
+            "nullable": true
+          },
+          "descargar_pdf": {
+            "type": "boolean",
+            "example": false,
+            "default": false
+          }
+        },
+        "type": "object"
+      },
+      "DteEmitidoResponse": {
+        "properties": {
+          "data": {
+            "properties": {
+              "nit_receptor": {
+                "description": "Identificación del receptor del DTE emitido.",
+                "type": "string",
+                "example": "CF"
+              },
+              "nombre_receptor": {
+                "description": "Nombre oficial del receptor del DTE emitido.",
+                "type": "string",
+                "example": "CONSUMIDOR FINAL"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "IntegratorApiEnvelope": {
+        "required": [
+          "success",
+          "data",
+          "error"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "type": "object",
+            "nullable": true
+          },
+          "error": {
+            "type": "object",
+            "nullable": true
+          },
+          "meta": {
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "PlanEmailDestination": {
+        "required": [
+          "destinatario"
+        ],
+        "properties": {
+          "destinatario": {
+            "type": "string",
+            "enum": [
+              "integrador",
+              "cliente",
+              "otro"
+            ]
+          },
+          "correo_otro": {
+            "description": "Obligatorio cuando destinatario es otro.",
+            "type": "string",
+            "format": "email",
+            "nullable": true
+          }
+        },
+        "type": "object"
+      }
+    },
+    "headers": {
+      "ServerTiming": {
+        "description": "Tiempos en ms del tramo medido por la API: total, apifelcore (resto local, incluidas pausas) y sat (transferencias HTTP, incluida la red). No incluye la conexión del consumidor, bootstrap previo al middleware ni envío final de la respuesta. Presente en éxitos y errores de Agencia Virtual e integrador. El histórico 50/50 del panel es estimado; este encabezado siempre mide la petición actual.",
+        "schema": {
+          "type": "string",
+          "example": "total;dur=2400, apifelcore;dur=350.0, sat;dur=2050.0;desc=\"SAT + red\""
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "bearerFormat": "Token",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Combustibles",
+      "description": "FACT y FCAM con IVA e IDP (PETROLEO), solo afiliación IVA GEN. Cantidad en galones, precio de bomba con impuestos incluidos. IDP = galones × tarifa; IVA = (Total − IDP) − (Total − IDP) / 1.12. TotalImpuestos suma IVA y PETROLEO; GranTotal no cambia. Códigos: 1 superior, 2 regular, 3 aviación, 4 diésel, 5 gas oil, 6 kerosina, 7 nafta, 8 bunker, 9 GLP granel, 10 GLP carburación, 11 petróleo crudo, 12 otros derivados, 13 asfaltos. Del 2026-10-01 al 2026-12-31 inclusive (fecha_emision normalizada por el contrato compartido o fecha actual), se convierte 1 a 18, 2 a 21, 4 y 5 a 20. Exentos: 18 superior, 19 regular sin etanol (solo importadores), 20 diésel, 21 regular con etanol. Usan PETROLEO cero, IVA unidad 2 con base Total y monto cero; se agregan frases 9/23 y 4/38 sin duplicar. Otros combustibles conservan sus impuestos. Fuera de vigencia, códigos 18-21 reciben 422. Los códigos de exención y frases proceden del SDK Digifact, fuente no oficial, pendientes de verificación contra Resolución SAT-DSI-1596-2026 / catálogo SAT. Un ítem sin código mantiene IVA normal. CF no se permite desde Q2,500."
+    },
+    {
+      "name": "Auth",
+      "description": "Autenticacion y revocacion de token"
+    },
+    {
+      "name": "Estado",
+      "description": "Disponibilidad de la capa HTTP de la API"
+    },
+    {
+      "name": "Agencia Virtual",
+      "description": "Operaciones FEL dentro del prefijo fel. El prefijo agencia-virtual se conserva como alias legado y dejará de estar disponible el 31/01/2027."
+    },
+    {
+      "name": "Onboarding integradores",
+      "description": "Alta de clientes, inscripción de planes, boletas y polling idempotente."
+    },
+    {
+      "name": "Entidades no lucrativas",
+      "description": "Recibos FEL para asociaciones, fundaciones y demás entidades no lucrativas exentas"
+    }
+  ],
+  "externalDocs": {
+    "description": "Documentación pública",
+    "url": "https://apifelcore.com/documentacion/api-agencia-virtual"
+  }
+}
